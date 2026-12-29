@@ -1,0 +1,94 @@
+
+name: R36S ARM64 Display Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Nakagawa
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          architecture: arm64
+
+      - name: Verify architecture
+        run: |
+          uname -m
+          test "$(uname -m)" = "aarch64"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config cmake ninja-build \
+            git file binutils libvulkan-dev \
+            libegl-dev libgl-dev libgles-dev \
+            libdrm-dev libgbm-dev \
+            libx11-dev libxext-dev libxcursor-dev \
+            libxfixes-dev libxi-dev libxinerama-dev \
+            libxrandr-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev \
+            libdecor-0-dev libpipewire-0.3-dev \
+            libpulse-dev libasound2-dev libudev-dev \
+            libdbus-1-dev libibus-1.0-dev
+
+      - name: Build SDL3
+        run: |
+          SDL_DIR="$RUNNER_TEMP/SDL"
+          git init "$SDL_DIR"
+          git -C "$SDL_DIR" remote add origin \
+            https://github.com/libsdl-org/SDL.git
+          git -C "$SDL_DIR" fetch --depth 1 origin \
+            4efb4a0d95e8187a77f2574d197e6843e483c5bf
+          git -C "$SDL_DIR" checkout --detach FETCH_HEAD
+
+          cmake -S "$SDL_DIR" -B "$SDL_DIR/build" \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -DSDL_TEST_LIBRARY=OFF \
+            -DSDL_TESTS=OFF \
+            -DSDL_EXAMPLES=OFF \
+            -DSDL_VULKAN=ON \
+            -DSDL_OPENGL=ON \
+            -DSDL_OPENGLES=ON \
+            -DSDL_OFFSCREEN=ON \
+            -DSDL_X11=ON \
+            -DSDL_WAYLAND=ON
+
+          cmake --build "$SDL_DIR/build" --parallel 4
+          sudo cmake --install "$SDL_DIR/build"
+          sudo ldconfig
+          pkg-config --modversion sdl3
+
+      - name: Build ARM64 display demo
+        run: |
+          make CC=gcc PYTHON=python \
+            H264_FFMPEG=1 display-smoke-run
+
+      - name: Inspect binary architecture
+        run: |
+          find build/display-smoke-v1 -type f \
+            -exec file {} \; | grep ELF
+
+      - name: Package display demo
+        run: |
+          tar -czf r36s-display-arm64.tar.gz \
+            -C build display-smoke-v1
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: r36s-display-arm64
+          path: r36s-display-arm64.tar.gz
